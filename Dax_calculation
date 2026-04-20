@@ -1,0 +1,241 @@
+#Agent count
+Agents Count = 
+CALCULATE (
+    DISTINCTCOUNT ( 'gold fact_call_summary'[agent_key] ),
+    'gold fact_call_summary'[call_type] = "Inbound",
+    NOT ISBLANK ( 'gold fact_call_summary'[agent_key] )
+)
+Answered call rate = DIVIDE([Total Answered Calls], [Total Calls],0)
+
+Answered Calls = 
+CALCULATE (
+    DISTINCTCOUNT( 'gold fact_call_summary'[call_key]),
+    'gold fact_call_summary'[call_type] = "Inbound",
+    'gold fact_call_summary'[answered_flag]= TRUE
+)
+
+Answered Calls % = 
+DIVIDE ( [Answered Calls], [Total Calls], 0)
+
+Avg Calls Per Agent = 
+(DIVIDE ( [Answered Calls], [Agents Count], 0 )
+)
+
+Missed Calls Reversion = 
+VAR MissedOnlyCallID =
+    EXCEPT (
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[call_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound"
+        ),
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[call_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound",
+            'gold fact_call_summary'[answered_flag] = TRUE
+        )
+    )
+
+VAR CallbackCallID =
+    CALCULATETABLE (
+        VALUES ( 'gold fact_call_summary'[call_key] ),
+        'gold fact_call_summary'[same_day_callback_flag] = TRUE
+            || 'gold fact_call_summary'[next_day_callback_flag] = TRUE
+    )
+
+RETURN
+COUNTROWS (
+    INTERSECT ( MissedOnlyCallID, CallbackCallID)
+)
+
+Missed Calls Reversion % = 
+(DIVIDE (
+    [Missed Calls Reversion],
+    [Un-answered Calls],
+    0
+    )
+)
+
+Missed Reversion call rate = DIVIDE([Un-answered Calls]-[Missed Calls Reversion], [Un-answered Calls],0)
+
+Month = 
+FORMAT ('gold fact_call_summary'[full_date], "MMM-yy" )
+
+Month Sort = 
+YEAR ('gold fact_call_summary'[full_date]) * 100
++ MONTH ('gold fact_call_summary'[full_date])
+
+Per Day Avg Calls Per Agent = 
+(DIVIDE (
+    [Avg Calls Per Agent],
+    DISTINCTCOUNT ('gold fact_call_summary'[date_key]),
+    0)
+)
+
+Reversion call rate = DIVIDE([Missed Calls Reversion],[Un-answered Calls], 0)
+
+Total Answered Calls = 
+[Answered Calls]+[Missed Calls Reversion]
+
+Total Calls = 
+CALCULATE (
+    DISTINCTCOUNT( 'gold fact_call_summary'[call_key]),
+    'gold fact_call_summary'[call_type] = "Inbound"
+)
+
+Un-answered Calls = 
+[Total Calls]-[Answered Calls]
+
+Unanswered call rate = DIVIDE([Total Calls]-[Total Answered Calls], [Total Calls],0)
+
+Uninque Missed Reversion rate = DIVIDE([Unique Reversion Unanswered but Attempted],[Unique Un-Answered Calls]-[Unique Missed Reversion Calls],0)
+
+Unique Answered Call rate = DIVIDE([Unique Answered Calls],[Unique Total Calls], 0)
+
+Unique Answered Calls = 
+CALCULATE (
+    DISTINCTCOUNT ('gold fact_call_summary'[caller_key]),
+    'gold fact_call_summary'[call_type] = "Inbound",
+    'gold fact_call_summary'[answered_flag] = TRUE
+)
+
+Unique Answered Calls % = 
+DIVIDE ( [Unique Answered Calls], [Unique Total Calls], 0 )
+
+Unique Missed Calls Reversion % = 
+DIVIDE (
+    [Unique Missed Reversion Calls],
+    [Unique Un-Answered Calls],
+    0
+)
+
+Unique Missed Reversion Calls = 
+VAR UnansweredCallers =
+    EXCEPT (
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[caller_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound"
+        ),
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[caller_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound",
+            'gold fact_call_summary'[answered_flag] = TRUE
+        )
+    )
+
+VAR MissedInboundTime =
+    ADDCOLUMNS (
+        UnansweredCallers,
+        "LastMissedInboundTime",
+        CALCULATE (
+            MAX ( 'gold fact_call_summary'[first_attempt_ts] ),
+            'gold fact_call_summary'[call_type] = "Inbound"
+        )
+    )
+
+VAR RevertedCallers =
+    FILTER (
+        MissedInboundTime,
+        CALCULATE (
+            COUNTROWS ( 'gold fact_call_summary' ),
+            FILTER (
+                'gold fact_call_summary',
+                'gold fact_call_summary'[caller_key] = EARLIER ( [caller_key] )
+                    && 'gold fact_call_summary'[outbound_answered_flag] = TRUE()
+                    && 'gold fact_call_summary'[first_attempt_ts] > [LastMissedInboundTime]
+                    && 'gold fact_call_summary'[first_attempt_ts]
+                        <= [LastMissedInboundTime] + 2
+            )
+        ) > 0
+    )
+
+RETURN
+COUNTROWS ( RevertedCallers )
+
+Unique Reversion call rate = DIVIDE([Unique Missed Reversion Calls],[Unique Un-Answered Calls],0)
+
+Unique Reversion Unanswered = 
+[Unique Un-Answered Calls] - [Unique Missed Reversion Calls]
+
+Unique Reversion Unanswered but Attempted = 
+VAR UnansweredCallers =
+    EXCEPT (
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[caller_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound"
+        ),
+        CALCULATETABLE (
+            VALUES ( 'gold fact_call_summary'[caller_key] ),
+            'gold fact_call_summary'[call_type] = "Inbound",
+            'gold fact_call_summary'[answered_flag] = TRUE
+        )
+    )
+
+VAR RevertedCallers =
+    CALCULATETABLE (
+        VALUES ( 'gold fact_call_summary'[caller_key] ),
+        'gold fact_call_summary'[same_day_callback_flag] = TRUE
+            || 'gold fact_call_summary'[next_day_callback_flag] = TRUE
+    )
+
+VAR ReversionUnansweredCallers =
+    EXCEPT ( UnansweredCallers, RevertedCallers )
+
+VAR MissedInboundTime =
+    ADDCOLUMNS (
+        ReversionUnansweredCallers,
+        "LastMissedInboundTime",
+        CALCULATE (
+            MAX ( 'gold fact_call_summary'[first_attempt_ts] ),
+            'gold fact_call_summary'[call_type] = "Inbound"
+        )
+    )
+
+VAR AttemptedWithin2Days =
+    FILTER (
+        MissedInboundTime,
+        CALCULATE (
+            COUNTROWS ( 'gold fact_call_summary' ),
+            FILTER (
+                'gold fact_call_summary',
+                'gold fact_call_summary'[caller_key] = EARLIER ( [caller_key] )
+                    && 'gold fact_call_summary'[outbound_attempt_flag] = TRUE
+                    && 'gold fact_call_summary'[first_attempt_ts] > [LastMissedInboundTime]
+                    && 'gold fact_call_summary'[first_attempt_ts]
+                        <= [LastMissedInboundTime] + 2
+            )
+        ) > 0
+    )
+
+RETURN
+COUNTROWS ( AttemptedWithin2Days )
+
+Unique Reversion Unanswered but Attempted % = 
+DIVIDE (
+    [Unique Reversion Unanswered but Attempted],
+    [Unique Reversion Unanswered]
+)
+
+Unique Total Calls = CALCULATE(
+DISTINCTCOUNT ('gold fact_call_summary'[caller_key]),
+'gold fact_call_summary'[call_type] = "Inbound")
+
+Unique Un-Answered Calls = 
+VAR TotalCallers =
+    CALCULATETABLE (
+        VALUES ( 'gold fact_call_summary'[caller_key] ),
+        'gold fact_call_summary'[call_type] = "Inbound"
+    )
+
+VAR AnsweredCallers =
+    CALCULATETABLE (
+        VALUES ( 'gold fact_call_summary'[caller_key] ),
+        'gold fact_call_summary'[call_type] = "Inbound",
+        'gold fact_call_summary'[answered_flag] = TRUE
+    )
+
+RETURN
+COUNTROWS (
+    EXCEPT ( TotalCallers, AnsweredCallers )
+)
+
+Unique unanswered call rate = DIVIDE([Unique Un-Answered Calls], [Unique Total Calls],0)
